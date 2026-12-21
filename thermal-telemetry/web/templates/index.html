@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Jetson + Pico Thermal Telemetry</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --crit: #ef4444;
+      --jetson: #38bdf8;
+      --pico: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .container {
+      max-width: 1040px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 20px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.4rem;
+      letter-spacing: 0.2px;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-top: 4px;
+    }
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    button {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 7px 12px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.85rem;
+    }
+    button:hover { border-color: var(--jetson); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .label {
+      color: var(--muted);
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+    .value {
+      font-size: 2rem;
+      font-weight: 700;
+      margin: 8px 0 4px;
+    }
+    .meta {
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+    .badge {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 1.1rem;
+      margin: 8px 0 4px;
+    }
+    .mode-OK { background: rgba(34, 197, 94, 0.18); color: var(--ok); border: 1px solid var(--ok); }
+    .mode-WARN { background: rgba(245, 158, 11, 0.18); color: var(--warn); border: 1px solid var(--warn); }
+    .mode-CRIT { background: rgba(239, 68, 68, 0.18); color: var(--crit); border: 1px solid var(--crit); }
+    .section-title {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin: 0 0 12px;
+      font-size: 0.95rem;
+    }
+    .legend {
+      display: flex;
+      gap: 14px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    .dot {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: middle;
+    }
+    svg#chart {
+      width: 100%;
+      height: 220px;
+      display: block;
+      background: rgba(15, 23, 42, 0.55);
+      border-radius: 8px;
+    }
+    .zones {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .zone-chip {
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 0.82rem;
+    }
+    .zone-chip span { color: var(--jetson); font-weight: 600; margin-left: 6px; }
+    .table-wrap {
+      overflow-x: auto;
+      max-height: 320px;
+      overflow-y: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+      background: var(--card);
+    }
+    .pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 700;
+    }
+    .status-note {
+      color: var(--warn);
+      font-size: 0.82rem;
+      margin-top: 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Thermal Telemetry Dashboard</h1>
+        <div class="subtitle">Jetson Nano Host &amp; Raspberry Pi Pico (RP2040) &bull; Source: <span id="source">-</span></div>
+      </div>
+      <div class="controls">
+        <button id="toggleBtn" type="button">Pause</button>
+        <button id="refreshBtn" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <section class="grid">
+      <div class="card">
+        <div class="label">Jetson Temp (Max)</div>
+        <div class="value" id="jetsonTemp" style="color: var(--jetson);">-- &deg;C</div>
+        <div class="meta" id="jetsonStats">Min: -- | Avg: -- | Max: --</div>
+      </div>
+      <div class="card">
+        <div class="label">Pico Internal Temp</div>
+        <div class="value" id="picoTemp" style="color: var(--pico);">-- &deg;C</div>
+        <div class="meta" id="picoStats">Min: -- | Avg: -- | Max: --</div>
+      </div>
+      <div class="card">
+        <div class="label">Thermal Mode</div>
+        <div><span class="badge mode-OK" id="modeBadge">OK</span></div>
+        <div class="meta" id="thresholdsMeta">WARN &ge; 60&deg;C | CRIT &ge; 75&deg;C</div>
+      </div>
+      <div class="card">
+        <div class="label">Last Sample (UTC)</div>
+        <div class="value" id="lastTime" style="font-size: 1.15rem; margin-top: 14px;">--</div>
+        <div class="meta" id="picoStatus">Pico link: --</div>
+      </div>
+    </section>
+
+    <section class="card" style="margin-bottom: 18px;">
+      <div class="section-title">
+        <strong>Temperature History (Recent Samples)</strong>
+        <div class="legend">
+          <span><span class="dot" style="background: var(--jetson);"></span>Jetson (&deg;C)</span>
+          <span><span class="dot" style="background: var(--pico);"></span>Pico (&deg;C)</span>
+        </div>
+      </div>
+      <svg id="chart" viewBox="0 0 800 220" preserveAspectRatio="none"></svg>
+      <div id="statusNote" class="status-note"></div>
+    </section>
+
+    <section class="card" style="margin-bottom: 18px;">
+      <div class="section-title"><strong>Jetson Thermal Zones</strong></div>
+      <div class="zones" id="zonesList"><span class="meta">Waiting for data...</span></div>
+    </section>
+
+    <section class="card">
+      <div class="section-title">
+        <strong>Recent Telemetry Log</strong>
+        <span class="meta" id="sampleCount">0 samples</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Timestamp (UTC)</th>
+              <th>Jetson (&deg;C)</th>
+              <th>Pico (&deg;C)</th>
+              <th>Mode</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    let paused = false;
+
+    function fmtTemp(v) {
+      return (v === null || v === undefined) ? "--" : Number(v).toFixed(2) + " \u00B0C";
+    }
+
+    function fmtNum(v) {
+      return (v === null || v === undefined) ? "--" : Number(v).toFixed(1);
+    }
+
+    function renderChart(history) {
+      const svg = document.getElementById("chart");
+      const width = 800, height = 220, padL = 44, padR = 16, padT = 16, padB = 24;
+      const values = [];
+      history.forEach(item => {
+        if (item.jetson_temp_c !== null && item.jetson_temp_c !== undefined) values.push(item.jetson_temp_c);
+        if (item.pico_temp_c !== null && item.pico_temp_c !== undefined) values.push(item.pico_temp_c);
+      });
+
+      if (values.length === 0) {
+        svg.innerHTML = '<text x="400" y="115" text-anchor="middle" fill="#94a3b8" font-size="14">No temperature samples yet</text>';
+        return;
+      }
+
+      let minV = Math.floor(Math.min(...values) - 3);
+      let maxV = Math.ceil(Math.max(...values) + 3);
+      if (maxV - minV < 10) {
+        maxV = minV + 10;
+      }
+
+      const plotW = width - padL - padR;
+      const plotH = height - padT - padB;
+      const n = history.length;
+
+      const xFor = i => n <= 1 ? padL + plotW / 2 : padL + (i / (n - 1)) * plotW;
+      const yFor = v => padT + ((maxV - v) / (maxV - minV)) * plotH;
+
+      let grid = "";
+      for (let g = 0; g <= 4; g++) {
+        const val = minV + ((maxV - minV) * g) / 4;
+        const y = yFor(val);
+        grid += `<line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="#334155" stroke-dasharray="3,4" stroke-width="1"/>`;
+        grid += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" fill="#94a3b8" font-size="11">${val.toFixed(0)}°</text>`;
+      }
+
+      function buildPath(key, color) {
+        let d = "";
+        let points = "";
+        history.forEach((item, idx) => {
+          const v = item[key];
+          if (v === null || v === undefined) return;
+          const x = xFor(idx).toFixed(1);
+          const y = yFor(v).toFixed(1);
+          d += (d === "" ? `M ${x} ${y}` : ` L ${x} ${y}`);
+          if (n <= 40) {
+            points += `<circle cx="${x}" cy="${y}" r="3" fill="${color}"/>`;
+          }
+        });
+        return (d ? `<path d="${d}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round"/>` : "") + points;
+      }
+
+      svg.innerHTML = grid + buildPath("jetson_temp_c", "#38bdf8") + buildPath("pico_temp_c", "#a78bfa");
+    }
+
+    async function refresh() {
+      try {
+        const res = await fetch("/api/telemetry?limit=60", { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        const latest = data.latest || {};
+        const stats = data.stats || {};
+        const history = data.history || [];
+
+        document.getElementById("source").textContent = data.source || "-";
+        document.getElementById("jetsonTemp").textContent = fmtTemp(latest.jetson_temp_c);
+        document.getElementById("picoTemp").textContent = fmtTemp(latest.pico_temp_c);
+        document.getElementById("jetsonStats").textContent =
+          `Min: ${fmtNum(stats.jetson_min)} | Avg: ${fmtNum(stats.jetson_avg)} | Max: ${fmtNum(stats.jetson_max)}`;
+        document.getElementById("picoStats").textContent =
+          `Min: ${fmtNum(stats.pico_min)} | Avg: ${fmtNum(stats.pico_avg)} | Max: ${fmtNum(stats.pico_max)}`;
+
+        const mode = latest.mode || "OK";
+        const badge = document.getElementById("modeBadge");
+        badge.textContent = mode;
+        badge.className = "badge mode-" + (["OK", "WARN", "CRIT"].includes(mode) ? mode : "OK");
+
+        if (data.thresholds) {
+          document.getElementById("thresholdsMeta").textContent =
+            `WARN \u2265 ${data.thresholds.warn}\u00B0C | CRIT \u2265 ${data.thresholds.crit}\u00B0C`;
+        }
+
+        document.getElementById("lastTime").textContent = latest.timestamp || "--";
+        document.getElementById("picoStatus").textContent = latest.ok
+          ? "Pico link: OK"
+          : ("Pico link: " + (latest.error || "offline"));
+
+        document.getElementById("statusNote").textContent = latest.error ? latest.error : "";
+        document.getElementById("sampleCount").textContent = `${history.length} samples`;
+
+        const zonesEl = document.getElementById("zonesList");
+        const zones = latest.zones || {};
+        const zoneKeys = Object.keys(zones);
+        if (zoneKeys.length === 0) {
+          zonesEl.innerHTML = '<span class="meta">No zone data recorded</span>';
+        } else {
+          zonesEl.innerHTML = zoneKeys
+            .map(k => `<div class="zone-chip">${k}<span>${Number(zones[k]).toFixed(1)} &deg;C</span></div>`)
+            .join("");
+        }
+
+        const tbody = document.getElementById("historyBody");
+        tbody.innerHTML = history.slice().reverse().slice(0, 25).map(row => {
+          const m = ["OK", "WARN", "CRIT"].includes(row.mode) ? row.mode : "OK";
+          const st = row.ok ? "OK" : (row.error || "ERR");
+          return `<tr>
+            <td>${row.timestamp || "-"}</td>
+            <td>${fmtTemp(row.jetson_temp_c)}</td>
+            <td>${fmtTemp(row.pico_temp_c)}</td>
+            <td><span class="pill mode-${m}">${m}</span></td>
+            <td>${st}</td>
+          </tr>`;
+        }).join("");
+
+        renderChart(history);
+      } catch (err) {
+        document.getElementById("statusNote").textContent = "Fetch error: " + err.message;
+      }
+    }
+
+    document.getElementById("refreshBtn").addEventListener("click", refresh);
+    document.getElementById("toggleBtn").addEventListener("click", () => {
+      paused = !paused;
+      document.getElementById("toggleBtn").textContent = paused ? "Resume" : "Pause";
+    });
+
+    refresh();
+    setInterval(() => {
+      if (!paused) refresh();
+    }, 2000);
+  </script>
+</body>
+</html>
