@@ -1,0 +1,7 @@
+__pychahe__/
+*.pyc
+*.log
+*.csv
+*.sqlite3
+.venv/
+
