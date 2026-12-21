@@ -1,26 +1,62 @@
-import argparse 
-import csv 
-from datetime import datetime, timezone 
+import argparse
+import csv
+from datetime import datetime, timezone
 import glob
-from pathlib import Path 
-import re 
+from pathlib import Path
+import re
+import shutil
 import sqlite3
 import subprocess
-import time 
+import time
 
 try:
-    import numpy as np 
-    HAS_NUMPY = True 
+    import numpy as np
+    HAS_NUMPY = True
 except ImportError:
     HAS_NUMPY = False
 
-def get_nvpmodel():
+
+def _parse_nvpmodel_output(output):
+    match = re.search(r"NV Power Mode:\s*(.+)", output)
+    if match:
+        return match.group(1).strip()
+    return None
+
+
+def _read_nvpmodel_from_files():
     try:
-        out = subprocess.check_output(["sudo", "nvpmodel", "-q"], srderr=subprocess.STDOUT, text=True)
-        match = re.search(r"NV Power Mode:\s*(.+)", out)
-        return match.group(1).strip() if match else out.splitlines()[0].strip()
-    except Exception:
-        return "unknown"
+        status_text = Path("/var/lib/nvpmodel/status").read_text(encoding="utf-8")
+        mode_match = re.search(r"pmode:(\d+)", status_text)
+        if not mode_match:
+            return None
+        mode_id = int(mode_match.group(1))
+        conf_text = Path("/etc/nvpmodel.conf").read_text(encoding="utf-8")
+        for line in conf_text.splitlines():
+            conf_match = re.search(r"POWER_MODEL\s+ID=(\d+)\s+NAME=([^\s>]+)", line)
+            if conf_match and int(conf_match.group(1)) == mode_id:
+                return conf_match.group(2).strip()
+        return f"ID={mode_id}"
+    except OSError:
+        return None
+
+
+def get_nvpmodel():
+    nvp_bin = shutil.which("nvpmodel") or "/usr/sbin/nvpmodel"
+    for cmd in ([nvp_bin, "-q"], ["sudo", "-n", nvp_bin, "-q"]):
+        try:
+            proc = subprocess.run(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=5,
+            )
+            parsed = _parse_nvpmodel_output(proc.stdout or "")
+            if parsed:
+                return parsed
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return _read_nvpmodel_from_files() or "unknown"
 
 def read_max_temp_c():
     temps = []
